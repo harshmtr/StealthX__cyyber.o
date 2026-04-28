@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Lock, Plus, Trash2, AlertCircle, MapPin, Phone } from 'lucide-react';
 import './SettingsPanel.css';
 
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+
 const SettingsPanel = ({ onLock }) => {
   const [contacts, setContacts] = useState([]);
   const [newContact, setNewContact] = useState({ name: '', phone: '' });
@@ -15,7 +17,7 @@ const SettingsPanel = ({ onLock }) => {
       setContacts(JSON.parse(savedContacts));
     }
 
-    fetch('http://localhost:3001/api/contacts')
+    fetch(`${API_URL}/api/contacts`)
       .then(res => res.json())
       .then(data => {
         if (data && Array.isArray(data)) {
@@ -44,7 +46,7 @@ const SettingsPanel = ({ onLock }) => {
     setNewContact({ name: '', phone: '' });
 
     // Sync with server
-    fetch('http://localhost:3001/api/contacts', {
+    fetch(`${API_URL}/api/contacts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newContact)
@@ -56,7 +58,7 @@ const SettingsPanel = ({ onLock }) => {
     setContacts(updatedContacts);
     localStorage.setItem('contacts', JSON.stringify(updatedContacts));
 
-    fetch(`http://localhost:3001/api/contacts/${id}`, { method: 'DELETE' })
+    fetch(`${API_URL}/api/contacts/${id}`, { method: 'DELETE' })
       .catch(err => console.log('Deleted locally, server sync failed'));
   };
 
@@ -78,7 +80,7 @@ const SettingsPanel = ({ onLock }) => {
               return;
           }
 
-          fetch('http://localhost:3001/api/send-sos', {
+          fetch(`${API_URL}/api/send-sos`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ 
@@ -103,7 +105,7 @@ const SettingsPanel = ({ onLock }) => {
         (error) => {
           setSosStatus('Location Denied. Sending SOS...');
           const phoneNumbers = contacts.map(c => c.phone);
-          fetch('http://localhost:3001/api/send-sos', {
+          fetch(`${API_URL}/api/send-sos`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ 
