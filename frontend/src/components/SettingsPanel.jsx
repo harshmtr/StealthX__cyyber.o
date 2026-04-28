@@ -8,33 +8,56 @@ const SettingsPanel = ({ onLock }) => {
   const [loading, setLoading] = useState(false);
   const [sosStatus, setSosStatus] = useState(null);
 
-  // In a real app, fetch from backend.
+  // Load contacts from LocalStorage and Backend on mount
   useEffect(() => {
+    const savedContacts = localStorage.getItem('contacts');
+    if (savedContacts) {
+      setContacts(JSON.parse(savedContacts));
+    }
+
     fetch('http://localhost:3001/api/contacts')
       .then(res => res.json())
-      .then(data => setContacts(data))
-      .catch(err => console.error('Failed to fetch contacts', err));
+      .then(data => {
+        if (data && Array.isArray(data)) {
+            setContacts(data);
+            localStorage.setItem('contacts', JSON.stringify(data));
+        }
+      })
+      .catch(err => console.error('Using local storage, backend offline'));
   }, []);
 
   const addContact = () => {
     if (!newContact.name || !newContact.phone) return;
+    
+    // FIX: "Add from the start and replace"
+    // 1. Filter out any existing contact with the SAME phone number (Replace logic)
+    const otherContacts = contacts.filter(c => c.phone !== newContact.phone);
+
+    // 2. Add the new contact at the BEGINNING of the list (Start logic)
+    const updatedContacts = [
+        { ...newContact, _id: Date.now().toString() },
+        ...otherContacts
+    ];
+
+    setContacts(updatedContacts);
+    localStorage.setItem('contacts', JSON.stringify(updatedContacts));
+    setNewContact({ name: '', phone: '' });
+
+    // Sync with server
     fetch('http://localhost:3001/api/contacts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newContact)
-    })
-      .then(res => res.json())
-      .then(data => {
-        setContacts([...contacts, data]);
-        setNewContact({ name: '', phone: '' });
-      });
+    }).catch(err => console.log('Saved locally, server sync failed'));
   };
 
   const deleteContact = (id) => {
+    const updatedContacts = contacts.filter(c => c._id !== id);
+    setContacts(updatedContacts);
+    localStorage.setItem('contacts', JSON.stringify(updatedContacts));
+
     fetch(`http://localhost:3001/api/contacts/${id}`, { method: 'DELETE' })
-      .then(() => {
-        setContacts(contacts.filter(c => c._id !== id));
-      });
+      .catch(err => console.log('Deleted locally, server sync failed'));
   };
 
   const triggerSOS = () => {
@@ -49,6 +72,12 @@ const SettingsPanel = ({ onLock }) => {
           
           const phoneNumbers = contacts.map(c => c.phone);
           
+          if (phoneNumbers.length === 0) {
+              setSosStatus('Add a contact first!');
+              setLoading(false);
+              return;
+          }
+
           fetch('http://localhost:3001/api/send-sos', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -72,16 +101,14 @@ const SettingsPanel = ({ onLock }) => {
             .finally(() => setLoading(false));
         },
         (error) => {
-          setSosStatus('Location Access Denied. Sending SOS without GPS...');
+          setSosStatus('Location Denied. Sending SOS...');
           const phoneNumbers = contacts.map(c => c.phone);
-          
-          // Fallback SOS
           fetch('http://localhost:3001/api/send-sos', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ 
               phoneNumbers,
-              message: "🚨 Emergency! I need help. Location unknown.",
+              message: "🚨 Emergency! Location unknown.",
               latitude: 0, 
               longitude: 0 
             })

@@ -13,34 +13,40 @@ const twilioClient = new twilio(accountSid, authToken);
 
 // Mock data array if DB is not connected
 let mockContacts = [];
-let mockAlerts = [];
 
-// Get all contacts
+// Get all contacts - Sorted by newest first (Start of the list)
 router.get('/contacts', async (req, res) => {
   try {
     if (mongoose.connection.readyState === 1) {
-      const contacts = await Contact.find();
+      const contacts = await Contact.find().sort({ updatedAt: -1 });
       res.json(contacts);
     } else {
-      res.json(mockContacts);
+      res.json([...mockContacts].reverse());
     }
   } catch (error) {
-    res.json(mockContacts);
+    res.json([...mockContacts].reverse());
   }
 });
 
-// Add a contact
+// Add or Replace a contact (Upsert logic)
 router.post('/contacts', async (req, res) => {
   try {
     const { name, phone, email } = req.body;
+
     if (mongoose.connection.readyState === 1) {
-      const newContact = new Contact({ name, phone, email });
-      await newContact.save();
-      return res.status(201).json(newContact);
+      // Find and update if phone exists, or create new (Replace logic)
+      const contact = await Contact.findOneAndUpdate(
+        { phone: phone },
+        { name, email },
+        { new: true, upsert: true }
+      );
+      return res.status(201).json(contact);
     }
+
     throw new Error("DB Disconnected");
   } catch (error) {
-    // Fallback
+    // Fallback for Mock data
+    mockContacts = mockContacts.filter(c => c.phone !== req.body.phone);
     const newContact = { _id: Date.now().toString(), ...req.body };
     mockContacts.push(newContact);
     res.status(201).json(newContact);
@@ -50,75 +56,46 @@ router.post('/contacts', async (req, res) => {
 // Delete a contact
 router.delete('/contacts/:id', async (req, res) => {
   try {
-    await Contact.findByIdAndDelete(req.params.id);
+    if (mongoose.connection.readyState === 1) {
+      await Contact.findByIdAndDelete(req.params.id);
+    } else {
+      mockContacts = mockContacts.filter(c => c._id !== req.params.id);
+    }
     res.status(200).json({ message: 'Contact deleted' });
   } catch (error) {
-    mockContacts = mockContacts.filter(c => c._id !== req.params.id);
-    res.status(200).json({ message: 'Contact deleted (mock)' });
+    res.status(500).json({ error: error.message });
   }
 });
 
-// Trigger SOS (New Implementation requested by user)
+// Trigger SOS
 router.post('/send-sos', async (req, res) => {
   try {
     const { phoneNumbers, message, latitude, longitude } = req.body;
     
-    // Validate inputs
     if (!phoneNumbers || !Array.isArray(phoneNumbers) || phoneNumbers.length === 0) {
-      return res.status(400).json({ error: 'phoneNumbers array is required and must not be empty' });
+      return res.status(400).json({ error: 'No phone numbers provided' });
     }
 
-    if (!latitude || !longitude) {
-      return res.status(400).json({ error: 'latitude and longitude are required' });
-    }
+    const smsBody = `${message || "🚨 Emergency!"} https://maps.google.com/?q=${latitude},${longitude}`;
 
-    const defaultMessage = "🚨 Emergency! I need help.";
-    const userMessage = message || defaultMessage;
-    const locationLink = `https://maps.google.com/?q=${latitude},${longitude}`;
-    const smsBody = `${userMessage} My location: ${locationLink}`;
-
-    console.log(`[SOS DISPATCH] Sending to ${phoneNumbers.length} contacts...`);
-
-    // Send SMS to all phone numbers concurrently
     const smsPromises = phoneNumbers.map((phone) => {
       return twilioClient.messages.create({
         body: smsBody,
-        to: phone, // The contact's phone number
-        from: twilioPhoneNumber // Your Twilio phone number
+        to: phone,
+        from: twilioPhoneNumber
       });
     });
 
-    const results = await Promise.allSettled(smsPromises);
+    await Promise.allSettled(smsPromises);
     
-    // Log failures
-    const failedMessages = results.filter(r => r.status === 'rejected');
-    if (failedMessages.length > 0) {
-      console.error('[SOS ERROR] Some messages failed to send:', failedMessages);
+    if (mongoose.connection.readyState === 1) {
+      const newAlert = new Alert({ latitude, longitude, mediaUrl: smsBody });
+      await newAlert.save();
     }
 
-    // Save alert to database
-    try {
-      if (mongoose.connection.readyState === 1) {
-        const newAlert = new Alert({ latitude, longitude, mediaUrl: smsBody });
-        await newAlert.save();
-      } else {
-        console.log('[SOS INFO] DB disconnected, skipping alert log.');
-      }
-    } catch (dbError) {
-      console.error('[SOS ERROR] Failed to log alert in DB:', dbError.message);
-    }
-
-    res.status(200).json({ 
-      success: true, 
-      message: 'SOS messages processed', 
-      totalRequested: phoneNumbers.length,
-      successCount: results.length - failedMessages.length,
-      failedCount: failedMessages.length
-    });
-
+    res.status(200).json({ success: true });
   } catch (error) {
-    console.error('[SOS CRITICAL ERROR]', error);
-    res.status(500).json({ success: false, error: 'Internal server error while dispatching SOS' });
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 
